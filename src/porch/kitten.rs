@@ -38,6 +38,10 @@ pub enum Act {
     Stuck,
     /// Being lifted down.
     Rescued,
+    /// Chasing its own tail.
+    Spin,
+    /// Sneezing, and not liking it.
+    Sneeze,
 }
 
 /// What a walk is for.
@@ -58,6 +62,10 @@ pub enum Goal {
     Zoom,
     Bag,
     Post,
+    /// Crouching at nothing, then pouncing on it.
+    Ghost,
+    Tail,
+    Sneeze,
 }
 
 /// How high up the post it gets.
@@ -126,6 +134,7 @@ impl Kitten {
                 | Act::Climb
                 | Act::Stuck
                 | Act::Rescued
+                | Act::Spin
         )
     }
 
@@ -232,25 +241,28 @@ impl Porch {
             (Goal::Carton, 1.2),
             (Goal::Mat, 0.8),
             (Goal::Chime, 0.8),
-            (Goal::Wander, 1.8),
-            (Goal::Zoom, 1.0),
+            (Goal::Wander, 1.4),
+            (Goal::Zoom, 1.4),
             (Goal::Bag, 0.8),
             (Goal::Post, 0.5),
+            (Goal::Ghost, 1.2),
+            (Goal::Tail, 1.0),
+            (Goal::Sneeze, 0.6),
         ];
         let total: f32 = weights.iter().map(|w| w.1).sum();
         let still = self.rng.unit();
         // Now and then it just stays where it is.
-        if still < 0.12 {
-            let lasts = self.rng.range(4.0, 9.0);
+        if still < 0.08 {
+            let lasts = self.rng.range(2.5, 5.0);
             self.kitten.begin(Act::Groom, lasts);
             return;
         }
-        if still < 0.18 {
-            self.kitten.begin(Act::Stretch, 3.0);
+        if still < 0.12 {
+            self.kitten.begin(Act::Stretch, 2.0);
             return;
         }
-        if still < 0.28 {
-            let lasts = self.rng.range(3.0, 8.0);
+        if still < 0.18 {
+            let lasts = self.rng.range(1.5, 4.0);
             self.sit(lasts);
             return;
         }
@@ -271,6 +283,10 @@ impl Porch {
             Goal::Chime => point(layout.chime, 780.0),
             Goal::Bag => point(self.bag.x - 70.0, self.bag.y),
             Goal::Post => point(layout.width - 100.0, 770.0),
+            Goal::Ghost | Goal::Tail | Goal::Sneeze => point(
+                self.rng.range(layout.wall + 100.0, layout.width - 120.0),
+                self.rng.range(800.0, 940.0),
+            ),
             Goal::Zoom => {
                 self.kitten.dashes = 3 + (self.rng.unit() * 4.0) as u8;
                 self.dash_target()
@@ -305,12 +321,12 @@ impl Porch {
     fn arrive(&mut self) {
         match self.kitten.goal {
             Goal::Wander => {
-                let lasts = self.rng.range(2.0, 6.0);
+                let lasts = self.rng.range(1.0, 3.0);
                 self.sit(lasts);
             }
             Goal::Yarn => {
                 self.kitten.face(self.yarn.at.x);
-                self.kitten.begin(Act::Bat, 1.4);
+                self.kitten.begin(Act::Bat, 1.1);
             }
             Goal::Moth => match self.moth {
                 Some(moth) => {
@@ -331,16 +347,16 @@ impl Porch {
                 self.kitten.begin(Act::Push, 4.0);
             }
             Goal::Carton => {
-                let lasts = self.rng.range(8.0, 20.0);
+                let lasts = self.rng.range(5.0, 12.0);
                 self.kitten.begin(Act::Carton, lasts);
             }
             Goal::Mat => {
-                let lasts = self.rng.range(6.0, 12.0);
+                let lasts = self.rng.range(4.0, 8.0);
                 self.kitten.begin(Act::Mat, lasts);
             }
             Goal::Chime => self.kitten.begin(Act::Reach, 4.0),
             Goal::Nap => {
-                let lasts = self.rng.range(30.0, 80.0);
+                let lasts = self.rng.range(18.0, 45.0);
                 self.kitten.begin(Act::Nap, lasts);
             }
             Goal::Greet => self.sit(8.0),
@@ -366,6 +382,9 @@ impl Porch {
                 self.kitten.facing = 1.0;
                 self.kitten.begin(Act::Climb, 2.5);
             }
+            Goal::Ghost => self.kitten.begin(Act::Crouch, 1.4),
+            Goal::Tail => self.kitten.begin(Act::Spin, 3.5),
+            Goal::Sneeze => self.kitten.begin(Act::Sneeze, 1.6),
             // Dashes end in `Act::Zoom`.
             Goal::Zoom => self.sit(4.0),
         }
@@ -410,7 +429,7 @@ impl Porch {
                 } else {
                     1.0
                 };
-                let step = 125.0 * hurry * (0.8 + 0.2 * playfulness) * dt;
+                let step = 185.0 * hurry * (0.8 + 0.2 * playfulness) * dt;
                 let there = self.kitten.at.approach(self.kitten.to, step);
                 self.kitten.stride += step;
                 self.leave_prints();
@@ -455,6 +474,15 @@ impl Porch {
                         }
                         None => self.sit(2.0),
                     }
+                    return;
+                }
+                if self.kitten.goal == Goal::Ghost {
+                    // It pounces on nothing at all.
+                    let way = self.kitten.facing;
+                    self.leap(point(
+                        self.kitten.at.x + way * 150.0,
+                        self.kitten.at.y + 12.0,
+                    ));
                     return;
                 }
                 let target = match self.kitten.goal {
@@ -533,6 +561,18 @@ impl Porch {
                 self.kitten.lift = PERCH * (1.0 - along);
                 if done {
                     self.sit(5.0);
+                }
+            }
+            Act::Spin if done => {
+                self.kitten.dirty = 0.0;
+                // Dizzy, it sits down hard.
+                self.sit(2.5);
+            }
+            Act::Sneeze if done => {
+                if self.rng.chance(0.4) {
+                    self.kitten.begin(Act::Sneeze, 1.2);
+                } else {
+                    self.sit(2.0);
                 }
             }
             Act::Reach => {

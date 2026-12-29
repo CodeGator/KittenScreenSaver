@@ -101,6 +101,8 @@ fn porches_draw_pictures() {
         ("mat", Act::Mat),
         ("startle", Act::Startle),
         ("bat", Act::Bat),
+        ("spin", Act::Spin),
+        ("sneeze", Act::Sneeze),
     ];
     for (name, act) in poses {
         let mut p = porch(2, Coat::Orange, 5, 12.0);
@@ -109,6 +111,22 @@ fn porches_draw_pictures() {
         if act == Act::Mat {
             p.kitten.at = p.layout.mat;
         }
+        save(&p, name);
+    }
+}
+
+#[test]
+#[ignore = "is for looking at"]
+fn new_gags_draw_pictures() {
+    for (name, act, since) in [
+        ("spin", Act::Spin, 0.05),
+        ("spin2", Act::Spin, 0.15),
+        ("sneeze", Act::Sneeze, 0.1),
+        ("sneeze2", Act::Sneeze, 0.4),
+    ] {
+        let mut p = porch(2, Coat::Orange, 5, 12.0);
+        p.kitten.act = act;
+        p.kitten.since = since;
         save(&p, name);
     }
 }

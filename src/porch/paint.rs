@@ -162,6 +162,9 @@ struct Made {
 
 pub struct Painter {
     pub frame: Pixmap,
+    /// The sky, which the clouds drift over.
+    backdrop: Pixmap,
+    /// What is fixed in front of the sky, clear where the sky shows.
     scenery: Pixmap,
     made: Option<Made>,
     /// Pixels to a unit.
@@ -198,6 +201,7 @@ impl Painter {
         let make = || Pixmap::new(width, rows).ok_or("There is not enough memory for the picture.");
         Ok(Self {
             frame: make()?,
+            backdrop: make()?,
             scenery: make()?,
             made: None,
             scale,
@@ -208,16 +212,38 @@ impl Painter {
         let wanted = made_for(porch.clock);
         if self.made.as_ref() != Some(&wanted) {
             let night = porch.clock.night();
+            let transform = Transform::from_scale(self.scale, self.scale);
+            let mut brush = Brush {
+                pixmap: &mut self.backdrop,
+                transform,
+                light: light(night),
+            };
+            sky(&mut brush, porch);
+            self.scenery.fill(Color::TRANSPARENT);
             let mut brush = Brush {
                 pixmap: &mut self.scenery,
-                transform: Transform::from_scale(self.scale, self.scale),
+                transform,
                 light: light(night),
             };
             scenery(&mut brush, porch);
             self.made = Some(wanted);
         }
-        self.frame.data_mut().copy_from_slice(self.scenery.data());
+        self.frame.data_mut().copy_from_slice(self.backdrop.data());
         let night = porch.clock.night();
+        let mut brush = Brush {
+            pixmap: &mut self.frame,
+            transform: Transform::from_scale(self.scale, self.scale),
+            light: light(night),
+        };
+        drifting(&mut brush, porch);
+        self.frame.draw_pixmap(
+            0,
+            0,
+            self.scenery.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
         let mut brush = Brush {
             pixmap: &mut self.frame,
             transform: Transform::from_scale(self.scale, self.scale),
@@ -232,9 +258,6 @@ impl Painter {
 fn scenery(b: &mut Brush, porch: &Porch) {
     let l = porch.layout;
     let clock = porch.clock;
-    let night = clock.night();
-    sky(b, porch);
-
     // Hills, and the neighbors' houses across the street.
     let (grass, far) = if clock.winter() {
         (0xe4ecf2, 0xc3d2de)
@@ -257,23 +280,7 @@ fn scenery(b: &mut Brush, porch: &Porch) {
         if x > l.width {
             break;
         }
-        let tall = 100.0 + (i % 3) as f32 * 14.0;
-        b.block(x, 520.0 - tall, 170.0, tall, *wall);
-        let roof = if clock.winter() { 0xf4f8fb } else { 0x8d5b4c };
-        b.polygon(
-            &[
-                (x - 18.0, 520.0 - tall),
-                (x + 85.0, 450.0 - tall),
-                (x + 188.0, 520.0 - tall),
-            ],
-            roof,
-        );
-        for window in [28.0, 108.0] {
-            b.block(x + window, 540.0 - tall, 34.0, 36.0, 0x7d93a3);
-            if night > 0.4 && (i + window as usize).is_multiple_of(2) {
-                b.glow(x + window + 17.0, 558.0 - tall, 40.0, 0xffd98a, night);
-            }
-        }
+        neighbor(b, porch, x, i, *wall);
         // A tree between the houses.
         let leaves = if clock.winter() {
             None
@@ -345,6 +352,91 @@ fn scenery(b: &mut Brush, porch: &Porch) {
     b.flat(0.0, 38.0, l.width, 14.0, 0xd8cdb9, 1.0);
 }
 
+/// One of the houses across the street, with its left edge at `x`. Its feet are at 520.
+fn neighbor(b: &mut Brush, porch: &Porch, x: f32, i: usize, wall: u32) {
+    let clock = porch.clock;
+    let night = clock.night();
+    let tall = 100.0 + (i % 3) as f32 * 14.0;
+    let top = 520.0 - tall;
+    let snowy = clock.winter();
+    let shade = |rgb: u32| blend(rgb, 0x000000, 0.14);
+
+    // A chimney, behind the roof.
+    if i.is_multiple_of(2) {
+        b.block(x + 128.0, top - 62.0, 22.0, 56.0, 0x9a6a58);
+        b.block(x + 124.0, top - 70.0, 30.0, 10.0, 0x7e5446);
+        if snowy {
+            b.flat(x + 124.0, top - 76.0, 30.0, 8.0, 0xf4f8fb, 1.0);
+        }
+    }
+    b.block(x, top, 170.0, tall, wall);
+    // Siding.
+    let mut y = top + 14.0;
+    while y < 518.0 {
+        b.line(&[(x + 2.0, y), (x + 168.0, y)], shade(wall), 2.0);
+        y += 14.0;
+    }
+    // The roof, with its shingles and the shadow it throws.
+    let roof = if snowy { 0xf4f8fb } else { 0x8d5b4c };
+    b.polygon(
+        &[(x - 18.0, top), (x + 85.0, top - 70.0), (x + 188.0, top)],
+        roof,
+    );
+    if !snowy {
+        for row in 1..4 {
+            let f = row as f32 * 0.22;
+            let y = top - 70.0 * f;
+            let half = 103.0 * (1.0 - f);
+            b.line(
+                &[(x + 85.0 - half, y), (x + 85.0 + half, y)],
+                shade(roof),
+                2.5,
+            );
+        }
+    }
+    b.flat(x, top, 170.0, 8.0, 0x000000, 0.18);
+
+    // The door, with a step and a lamp.
+    let door = [0x4f7f8f, 0xa8473f, 0x5b7a4a][i % 3];
+    b.block(x + 66.0, 520.0 - 62.0, 38.0, 62.0, door);
+    b.block(x + 73.0, 520.0 - 52.0, 24.0, 20.0, shade(door));
+    b.oval(x + 98.0, 520.0 - 30.0, 3.0, 3.0, 0xe3c262);
+    b.block(x + 60.0, 516.0, 50.0, 6.0, 0xb5afa5);
+    b.oval(x + 118.0, 520.0 - 52.0, 5.0, 7.0, 0xfff1c4);
+    if night > 0.4 {
+        b.glow(x + 118.0, 520.0 - 52.0, 34.0, 0xffd98a, night);
+    }
+
+    // Windows, with frames, panes, sills and, on some houses, shutters.
+    for window in [26.0, 110.0] {
+        let (wx, wy) = (x + window, top + 22.0);
+        if i % 2 == 1 {
+            b.block(wx - 11.0, wy, 9.0, 40.0, door);
+            b.block(wx + 38.0, wy, 9.0, 40.0, door);
+        }
+        b.block(wx - 3.0, wy - 3.0, 40.0, 42.0, 0xf3ead8);
+        b.block(wx, wy, 34.0, 36.0, 0x7d93a3);
+        b.flat(wx, wy, 34.0, 14.0, 0xffffff, 0.18);
+        b.line(&[(wx + 17.0, wy), (wx + 17.0, wy + 36.0)], 0xf3ead8, 3.0);
+        b.line(&[(wx, wy + 18.0), (wx + 34.0, wy + 18.0)], 0xf3ead8, 3.0);
+        b.block(wx - 6.0, wy + 38.0, 46.0, 6.0, 0xe4d9c3);
+        if night > 0.4 && (i + window as usize).is_multiple_of(2) {
+            b.glow(wx + 17.0, wy + 18.0, 40.0, 0xffd98a, night);
+        }
+    }
+    // Shrubs along the front.
+    let leaf = if clock.winter() {
+        0xdfe7ea
+    } else if clock.autumn() {
+        0x9a8a3a
+    } else {
+        0x4f8a46
+    };
+    for bush in [10.0, 140.0] {
+        b.oval(x + bush, 512.0, 20.0, 14.0, leaf);
+    }
+}
+
 fn sky(b: &mut Brush, porch: &Porch) {
     let l = porch.layout;
     let night = porch.clock.night();
@@ -369,13 +461,46 @@ fn sky(b: &mut Brush, porch: &Porch) {
     } else {
         b.glow(l.width * 0.77, 140.0, 150.0, 0xfff2b0, 0.8);
         b.spot(l.width * 0.77, 140.0, 40.0, 40.0, 0xffe88a, 1.0);
-        for (x, y) in [(0.34, 150.0), (0.58, 250.0), (0.94, 210.0)] {
-            for (dx, dy, r) in [(-50.0, 8.0, 34.0), (0.0, -10.0, 48.0), (52.0, 10.0, 32.0)] {
-                b.spot(l.width * x + dx, y + dy, r * 1.3, r, 0xffffff, 0.85);
-            }
-        }
     }
     b.light = dimmed;
+}
+
+/// The clouds drifting over the sky, and the stars twinkling in it.
+fn drifting(b: &mut Brush, porch: &Porch) {
+    let l = porch.layout;
+    let night = porch.clock.night();
+    let time = porch.time;
+    if night > 0.5 {
+        for i in (0..90u32).step_by(3) {
+            let x = (i.wrapping_mul(2_654_435_761) % 10_000) as f32 / 10_000.0 * l.width;
+            let y = 60.0 + (i.wrapping_mul(40_503) % 330) as f32;
+            let blink = (time * 1.4 + i as f32 * 1.7).sin().max(0.0);
+            b.glow(x, y, 9.0, 0xffffff, blink * (night - 0.5) * 1.6);
+        }
+        return;
+    }
+    // Each has a height, a size and a speed of its own.
+    let span = l.width + 500.0;
+    let clouds = [
+        (0.34, 150.0, 1.0, 9.0),
+        (0.58, 250.0, 0.8, 6.0),
+        (0.94, 210.0, 1.2, 12.0),
+        (0.12, 300.0, 0.7, 7.5),
+        (0.76, 110.0, 0.6, 5.0),
+    ];
+    for (start, y, size, speed) in clouds {
+        let x = (l.width * start + time * speed).rem_euclid(span) - 250.0;
+        for (dx, dy, r) in [(-50.0, 8.0, 34.0), (0.0, -10.0, 48.0), (52.0, 10.0, 32.0)] {
+            b.spot(
+                x + dx * size,
+                y + dy * size,
+                r * 1.3 * size,
+                r * size,
+                0xffffff,
+                0.85 * (1.0 - night * 2.0),
+            );
+        }
+    }
 }
 
 fn house(b: &mut Brush, porch: &Porch) {

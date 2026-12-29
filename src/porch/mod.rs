@@ -586,7 +586,15 @@ mod tests {
         }
         assert!(tipped && tidied && unraveled && petted);
         assert!(dodged && rescued);
-        for act in [Act::Zoom, Act::Bag, Act::Climb, Act::Stuck, Act::Rescued] {
+        for act in [
+            Act::Zoom,
+            Act::Bag,
+            Act::Climb,
+            Act::Stuck,
+            Act::Rescued,
+            Act::Spin,
+            Act::Sneeze,
+        ] {
             assert!(seen.contains(&std::mem::discriminant(&act)), "no {act:?}");
         }
     }

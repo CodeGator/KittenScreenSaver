@@ -338,6 +338,34 @@ pub(super) fn kitten(b: &mut Brush, porch: &Porch) {
             }
             head(&mut b, &fur, -6.0, -132.0, Eyes::Wide, k.act == Act::Stuck);
         }
+        Act::Spin => {
+            // Round and round: it faces one way, then the other.
+            let turn = if (k.since * 5.0).fract() < 0.5 {
+                1.0
+            } else {
+                -1.0
+            };
+            let mut b = b.about(point(0.0, 0.0), 1.0, turn);
+            standing(
+                &mut b,
+                &fur,
+                (k.since * 30.0).sin() * 14.0,
+                28.0,
+                Eyes::Wide,
+                0.0,
+            );
+        }
+        Act::Sneeze => {
+            let snap = (k.since * 5.0).sin().max(0.0);
+            sitting(
+                &mut b,
+                &fur,
+                time,
+                None,
+                Eyes::Shut,
+                -10.0 * snap + 6.0 * (1.0 - snap),
+            );
+        }
         Act::Startle => standing(&mut b, &fur, 8.0, 0.0, Eyes::Wide, 1.0),
         Act::Crouch => {
             // The wiggle before the pounce.
